@@ -71,25 +71,46 @@ async function skinpockInventory(steamId) {
   const url = `https://api.skinpock.com${path}?${params}`;
   const { tab, created } = await getSkinpockTab();
 
-  const [{ result }] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    world: 'MAIN',
-    func: async url => {
-      const res = await fetch(url, {
-        headers: { 'Accept': 'application/json' },
-        credentials: 'omit',
-      });
-      return { status: res.status, body: await res.text() };
-    },
-    args: [url],
-  });
+  const run = async () => {
+    const [injection] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      func: async url => {
+        try {
+          const res = await fetch(url, {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'omit',
+          });
+          return { status: res.status, body: await res.text() };
+        } catch (e) {
+          return { status: 0, body: `fetch error: ${e?.message ?? e}` };
+        }
+      },
+      args: [url],
+    });
+    return injection?.result ?? null;
+  };
 
-  if (result.body.includes('browser_proof_required')) {
-    await chrome.tabs.update(tab.id, { active: true });
-    throw new Error('Skinpock exige verificação de navegador: conclua na aba da Skinpock e tente de novo');
+  let result;
+  let keepTab = false;
+  try {
+    result = await run();
+    if (!result) {
+      // Page navigated/reloaded mid-script (e.g. challenge page): wait for it and retry once
+      await new Promise(r => setTimeout(r, 3000));
+      result = await run();
+    }
+    if (!result) throw new Error('Skinpock: a aba não retornou resultado (página recarregando ou verificação pendente)');
+
+    if (result.body.includes('browser_proof_required')) {
+      keepTab = true;
+      await chrome.tabs.update(tab.id, { active: true });
+      throw new Error('Skinpock exige verificação de navegador: conclua na aba da Skinpock e tente de novo');
+    }
+  } finally {
+    // Close only a tab we opened; leave the user's own Skinpock tab alone
+    if (created && !keepTab) await chrome.tabs.remove(tab.id).catch(() => {});
   }
-  // Close only a tab we opened; leave the user's own Skinpock tab alone
-  if (created) await chrome.tabs.remove(tab.id).catch(() => {});
   if (result.status !== 200) throw new Error(`Skinpock ${result.status}: ${result.body}`);
   const data = JSON.parse(result.body);
   if (!Array.isArray(data?.items)) throw new Error('Unexpected Skinpock response');
