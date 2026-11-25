@@ -42,6 +42,21 @@ async function skinpockFetch(path, params = {}) {
 
 const MARKETS = 'tradeit,skinflow,dmarket,buff,youpin,skinport,skinbaron,skinland,haloskins,csfloat';
 
+const CHALLENGE_WAIT_MS = 45_000; // max time to let the tab process Skinpock's challenge
+const CHALLENGE_POLL_MS = 2_500;
+
+// Resolves when the tab is 'complete' (or after a short cap, so a stuck tab can't hang us).
+async function waitTabComplete(tabId, capMs = 10_000) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.status === 'complete') return;
+  await new Promise(resolve => {
+    const done = () => { chrome.tabs.onUpdated.removeListener(listener); clearTimeout(t); resolve(); };
+    const listener = (id, info) => { if (id === tabId && info.status === 'complete') done(); };
+    const t = setTimeout(done, capMs);
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
+
 // Returns { tab, created }. `created` tells the caller it owns the tab and may close it.
 async function getSkinpockTab() {
   const [existing] = await chrome.tabs.query({ url: 'https://www.skinpock.com/*' });
@@ -94,11 +109,19 @@ async function skinpockInventory(steamId) {
   let result;
   let keepTab = false;
   try {
-    result = await run();
-    if (!result) {
-      // Page navigated/reloaded mid-script (e.g. challenge page): wait for it and retry once
-      await new Promise(r => setTimeout(r, 3000));
-      result = await run();
+    // The tab may still be solving Skinpock's challenge (page reloads, proof not ready yet).
+    // Keep retrying until it succeeds or the deadline passes, instead of failing right away.
+    const deadline = Date.now() + CHALLENGE_WAIT_MS;
+    while (true) {
+      try {
+        result = await run();
+      } catch {
+        result = null; // tab navigated/reloaded mid-script
+      }
+      const pending = !result || result.body.includes('browser_proof_required');
+      if (!pending || Date.now() >= deadline) break;
+      await new Promise(r => setTimeout(r, CHALLENGE_POLL_MS));
+      await waitTabComplete(tab.id);
     }
     if (!result) throw new Error('Skinpock: a aba não retornou resultado (página recarregando ou verificação pendente)');
 
