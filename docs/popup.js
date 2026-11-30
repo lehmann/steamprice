@@ -29,7 +29,20 @@ function totalChartBtn() {
   return btn;
 }
 
-function renderTable(items) {
+// Merge identical items (same name) into one row, summing counts.
+function groupItems(items) {
+  const byName = new Map();
+  for (const i of items) {
+    const g = byName.get(i.name);
+    if (g) g.count += i.count ?? 1;
+    else byName.set(i.name, { ...i, count: i.count ?? 1 });
+  }
+  return [...byName.values()].sort((a, b) =>
+    (b.priceSteam ?? b.priceMarket ?? 0) * b.count - (a.priceSteam ?? a.priceMarket ?? 0) * a.count);
+}
+
+function renderTable(rawItems) {
+  const items = groupItems(rawItems);
   const totalSteam  = items.reduce((s, g) => s + (g.priceSteam  ?? 0) * g.count, 0);
   const totalMarket = items.reduce((s, g) => s + (g.priceMarket ?? 0) * g.count, 0);
   const itemCount   = items.reduce((s, g) => s + g.count, 0);
