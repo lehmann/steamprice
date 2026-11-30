@@ -118,14 +118,15 @@ async function skinpockInventory(steamId) {
       } catch {
         result = null; // tab navigated/reloaded mid-script
       }
-      const pending = !result || result.body.includes('browser_proof_required');
+      // status 0 = fetch blocked (e.g. Cloudflare challenge page whose CSP forbids api.skinpock.com)
+      const pending = !result || result.status === 0 || result.body.includes('browser_proof_required');
       if (!pending || Date.now() >= deadline) break;
       await new Promise(r => setTimeout(r, CHALLENGE_POLL_MS));
       await waitTabComplete(tab.id);
     }
     if (!result) throw new Error('Skinpock: a aba não retornou resultado (página recarregando ou verificação pendente)');
 
-    if (result.body.includes('browser_proof_required')) {
+    if (result.status === 0 || result.body.includes('browser_proof_required')) {
       keepTab = true;
       await chrome.tabs.update(tab.id, { active: true });
       throw new Error('Skinpock exige verificação de navegador: conclua na aba da Skinpock e tente de novo');
